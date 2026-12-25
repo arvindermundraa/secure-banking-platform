@@ -1,6 +1,6 @@
-import { HttpClient, HttpHeaders } from '@angular/common/http';
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
-import { Observable } from 'rxjs';
+import { Observable, tap } from 'rxjs';
 import { environment } from '../../environments';
 
 export interface Account {
@@ -23,9 +23,25 @@ export class BankService {
   private http = inject(HttpClient);
   private base = `${environment.apiUrl}/accounts`;
 
-  /** One key per user action, so a double click or network retry is applied once. */
-  private idempotent(): { headers: HttpHeaders } {
-    return { headers: new HttpHeaders({ 'Idempotency-Key': crypto.randomUUID() }) };
+  /** Keys of requests whose outcome is unknown, by URL and body. */
+  private pendingKeys = new Map<string, string>();
+
+  /**
+   * One key per user action. If no answer arrives (network error or 5xx) the money may already have
+   * moved, so sending the same request again reuses its key and the server applies it only once.
+   */
+  private postOnce(url: string, body: object): Observable<Account> {
+    const request = `${url} ${JSON.stringify(body)}`;
+    const key = this.pendingKeys.get(request) ?? crypto.randomUUID();
+    this.pendingKeys.set(request, key);
+    return this.http.post<Account>(url, body, { headers: { 'Idempotency-Key': key } }).pipe(
+      tap({
+        next: () => this.pendingKeys.delete(request),
+        error: (e: HttpErrorResponse) => {
+          if (e.status >= 400 && e.status < 500) this.pendingKeys.delete(request);
+        },
+      }),
+    );
   }
 
   accounts(): Observable<Account[]> {
@@ -41,10 +57,10 @@ export class BankService {
   }
 
   deposit(id: number, amount: number): Observable<Account> {
-    return this.http.post<Account>(`${this.base}/${id}/deposit`, { amount }, this.idempotent());
+    return this.postOnce(`${this.base}/${id}/deposit`, { amount });
   }
 
   transfer(fromAccountId: number, toAccountId: number, amount: number): Observable<Account> {
-    return this.http.post<Account>(`${this.base}/transfer`, { fromAccountId, toAccountId, amount }, this.idempotent());
+    return this.postOnce(`${this.base}/transfer`, { fromAccountId, toAccountId, amount });
   }
 }
