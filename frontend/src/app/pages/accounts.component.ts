@@ -44,7 +44,7 @@ const MONEY = [Validators.required, Validators.min(0.01), Validators.max(50000)]
           </select>
         </label>
         <label>Amount <input type="number" step="0.01" formControlName="amount" /></label>
-        <button type="submit" [disabled]="depositForm.invalid">Deposit</button>
+        <button type="submit" [disabled]="depositForm.invalid || busy()">Deposit</button>
       </form>
     </section>
 
@@ -58,7 +58,7 @@ const MONEY = [Validators.required, Validators.min(0.01), Validators.max(50000)]
         </label>
         <label>To account id <input type="number" formControlName="to" /></label>
         <label>Amount <input type="number" step="0.01" formControlName="amount" /></label>
-        <button type="submit" [disabled]="transferForm.invalid">Send</button>
+        <button type="submit" [disabled]="transferForm.invalid || busy()">Send</button>
       </form>
     </section>
 
@@ -94,6 +94,7 @@ export class AccountsComponent implements OnInit {
   history = signal<Entry[]>([]);
   selected = signal<number | null>(null);
   message = signal('');
+  busy = signal(false);
 
   depositForm = this.fb.group({
     accountId: this.fb.control<number | null>(null, Validators.required),
@@ -127,18 +128,22 @@ export class AccountsComponent implements OnInit {
   }
 
   deposit(): void {
+    if (this.busy()) return; // a double click must not send the money twice
+    this.busy.set(true);
     const { accountId, amount } = this.depositForm.getRawValue();
     this.bank.deposit(accountId!, amount!).subscribe({
       next: () => this.done('Deposit complete.', () => this.depositForm.reset()),
-      error: (e) => this.message.set(e?.error?.error ?? 'Deposit failed'),
+      error: (e) => this.failed(e?.error?.error ?? 'Deposit failed'),
     });
   }
 
   transfer(): void {
+    if (this.busy()) return; // a double click must not send the money twice
+    this.busy.set(true);
     const { from, to, amount } = this.transferForm.getRawValue();
     this.bank.transfer(from!, to!, amount!).subscribe({
       next: () => this.done('Transfer complete.', () => this.transferForm.reset()),
-      error: (e) => this.message.set(e?.error?.error ?? 'Transfer failed'),
+      error: (e) => this.failed(e?.error?.error ?? 'Transfer failed'),
     });
   }
 
@@ -147,7 +152,13 @@ export class AccountsComponent implements OnInit {
     this.router.navigate(['/login']);
   }
 
+  private failed(msg: string): void {
+    this.busy.set(false);
+    this.message.set(msg);
+  }
+
   private done(msg: string, reset: () => void): void {
+    this.busy.set(false);
     this.message.set(msg);
     reset();
     this.refresh();
