@@ -11,7 +11,8 @@ both account rows in a fixed order inside one transaction, and an idempotency ke
 ## Request walkthrough: a transfer
 
 1. Angular sends `POST /api/accounts/transfer` with `Authorization: Bearer <jwt>` (added by the HTTP
-   interceptor) and a fresh `Idempotency-Key`.
+   interceptor) and a fresh `Idempotency-Key`. If no answer arrives, the page asks the user whether to try
+   again (same key) or dismiss the payment, and blocks new payments until then.
 2. `JwtAuthFilter` verifies the signature and expiry, puts the username and `ROLE_CUSTOMER` in the
    security context. Invalid token: no authentication, so the entry point returns 401.
 3. `SecurityConfig` allows the route for any authenticated user. Ownership is checked in the service,

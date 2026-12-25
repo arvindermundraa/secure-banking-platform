@@ -1,9 +1,10 @@
 import { CurrencyPipe, DatePipe } from '@angular/common';
-import { Component, OnInit, inject, signal } from '@angular/core';
+import { HttpErrorResponse } from '@angular/common/http';
+import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { Router } from '@angular/router';
 import { AuthService } from '../core/auth.service';
-import { Account, BankService, Entry } from '../core/bank.service';
+import { Account, BankService, Entry, PendingPayment } from '../core/bank.service';
 
 const MONEY = [Validators.required, Validators.min(0.01), Validators.max(50000)];
 
@@ -35,6 +36,21 @@ const MONEY = [Validators.required, Validators.min(0.01), Validators.max(50000)]
       <button (click)="open()">Open account</button>
     </section>
 
+    @if (!busy() && pending(); as p) {
+      <section class="card warning" role="alert">
+        <h2>Did this payment go through?</h2>
+        <p>
+          We got no answer for your
+          @if (p.toAccountId === null) { deposit of {{ p.amount | currency }} to account #{{ p.accountId }} }
+          @else { transfer of {{ p.amount | currency }} from account #{{ p.accountId }} to #{{ p.toAccountId }} }
+          ({{ p.sentAt | date: 'short' }}). It may already have been made. Trying again is safe: it can't be
+          applied twice.
+        </p>
+        <button (click)="retry(p)">Try again</button>
+        <button class="link" (click)="dismiss(p)">I've checked the history, dismiss</button>
+      </section>
+    }
+
     <section class="card">
       <h2>Deposit</h2>
       <form [formGroup]="depositForm" (ngSubmit)="deposit()">
@@ -44,7 +60,7 @@ const MONEY = [Validators.required, Validators.min(0.01), Validators.max(50000)]
           </select>
         </label>
         <label>Amount <input type="number" step="0.01" formControlName="amount" /></label>
-        <button type="submit" [disabled]="depositForm.invalid || busy()">Deposit</button>
+        <button type="submit" [disabled]="depositForm.invalid || blocked()">Deposit</button>
       </form>
     </section>
 
@@ -58,7 +74,7 @@ const MONEY = [Validators.required, Validators.min(0.01), Validators.max(50000)]
         </label>
         <label>To account id <input type="number" formControlName="to" /></label>
         <label>Amount <input type="number" step="0.01" formControlName="amount" /></label>
-        <button type="submit" [disabled]="transferForm.invalid || busy()">Send</button>
+        <button type="submit" [disabled]="transferForm.invalid || blocked()">Send</button>
       </form>
     </section>
 
@@ -95,6 +111,9 @@ export class AccountsComponent implements OnInit {
   selected = signal<number | null>(null);
   message = signal('');
   busy = signal(false);
+  pending = this.bank.pending;
+  /** No new payment while one is in flight or its outcome is unknown. */
+  blocked = computed(() => this.busy() || this.pending() !== null);
 
   depositForm = this.fb.group({
     accountId: this.fb.control<number | null>(null, Validators.required),
@@ -107,6 +126,7 @@ export class AccountsComponent implements OnInit {
   });
 
   ngOnInit(): void {
+    this.bank.loadPending();
     this.refresh();
   }
 
@@ -128,23 +148,39 @@ export class AccountsComponent implements OnInit {
   }
 
   deposit(): void {
-    if (this.busy()) return; // a double click must not send the money twice
+    if (this.blocked()) return; // a double click must not send the money twice
     this.busy.set(true);
     const { accountId, amount } = this.depositForm.getRawValue();
     this.bank.deposit(accountId!, amount!).subscribe({
       next: () => this.done('Deposit complete.', () => this.depositForm.reset()),
-      error: (e) => this.failed(e?.error?.error ?? 'Deposit failed'),
+      error: (e) => this.failed(e, 'Deposit failed'),
     });
   }
 
   transfer(): void {
-    if (this.busy()) return; // a double click must not send the money twice
+    if (this.blocked()) return; // a double click must not send the money twice
     this.busy.set(true);
     const { from, to, amount } = this.transferForm.getRawValue();
     this.bank.transfer(from!, to!, amount!).subscribe({
       next: () => this.done('Transfer complete.', () => this.transferForm.reset()),
-      error: (e) => this.failed(e?.error?.error ?? 'Transfer failed'),
+      error: (e) => this.failed(e, 'Transfer failed'),
     });
+  }
+
+  retry(payment: PendingPayment): void {
+    if (this.busy()) return;
+    this.busy.set(true);
+    const name = payment.toAccountId === null ? 'Deposit' : 'Transfer';
+    this.bank.retry(payment).subscribe({
+      next: () => this.done(`${name} complete.`, () => {}),
+      error: (e) => this.failed(e, `${name} failed`),
+    });
+  }
+
+  dismiss(payment: PendingPayment): void {
+    this.bank.forget(payment);
+    this.message.set('');
+    this.refresh();
   }
 
   logout(): void {
@@ -152,9 +188,11 @@ export class AccountsComponent implements OnInit {
     this.router.navigate(['/login']);
   }
 
-  private failed(msg: string): void {
+  private failed(e: HttpErrorResponse, fallback: string): void {
     this.busy.set(false);
-    this.message.set(msg);
+    // While the outcome is unknown the warning explains it; "failed" could be wrong.
+    this.message.set(this.pending() ? '' : (e?.error?.error ?? fallback));
+    this.refresh();
   }
 
   private done(msg: string, reset: () => void): void {

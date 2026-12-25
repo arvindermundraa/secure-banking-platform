@@ -18,6 +18,8 @@ export class AuthService {
   private token = signal<string | null>(null);
   private expiresAt = 0;
 
+  /** Last user who signed in; empty before the first login. */
+  readonly username = signal('');
   readonly loggedIn = computed(() => this.token() !== null);
 
   getToken(): string | null {
@@ -35,6 +37,7 @@ export class AuthService {
     return this.http.post<TokenResponse>(`${environment.apiUrl}/auth/login`, { username, password }).pipe(
       tap((res) => {
         this.token.set(res.token);
+        this.username.set(username);
         this.expiresAt = Date.now() + res.expiresInSeconds * 1000;
       }),
     );

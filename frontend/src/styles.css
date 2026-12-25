@@ -14,3 +14,5 @@ tr.selected { background: #eef5ff; }
 .neg { color: #b42318; }
 .error { color: #b42318; }
 .message { color: #1a7f37; }
+.warning { border-left: 4px solid #b54708; }
+.warning button + button { margin-left: 1rem; }

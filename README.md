@@ -21,7 +21,7 @@ JPA / Hibernate ── H2 (dev, tests) or PostgreSQL (DATABASE_URL)
 | Authorization (RBAC) | `CUSTOMER` and `ADMIN` roles from the JWT; `/api/admin/**` is admin-only; customers can only see and move money from their own accounts | `security/SecurityConfig.java`, `service/AccountService.java` |
 | Encryption at rest | Full account numbers and phone numbers encrypted with AES-256-GCM through a JPA converter (fresh IV per value, tamper detection); the API only ever returns `****1234` | `crypto/` |
 | Safe transfers | One DB transaction; both account rows locked `FOR UPDATE` in id order (no deadlocks); balance check; two ledger entries | `service/AccountService.java` |
-| Idempotency | `Idempotency-Key` header; a retried deposit or transfer is applied once | `AccountService`, `LedgerEntry` unique (reference, type) |
+| Idempotency | `Idempotency-Key` header; a retried deposit or transfer is applied once. When an answer is lost, the UI keeps the key and asks the user before sending anything else | `AccountService`, `LedgerEntry` unique (reference, type), `bank.service.ts` |
 | Input validation | Bean Validation on every request; amounts must be positive, at most 2 decimals, under a per-transaction limit | `web/Dtos.java` |
 | No information leaks | Same error for unknown user and wrong password; another customer's account returns 404, not 403 | `AuthService`, `AccountService` |
 | Front end | Login / register, accounts, deposit, transfer, history; JWT kept in memory, HTTP interceptor adds it, route guard protects pages | `frontend/src/app/` |
@@ -48,7 +48,8 @@ unauthenticated access, identical login errors, weak passwords, RBAC on admin en
 writing both ledger entries, overdraft rejection with no partial writes, cross-customer access,
 idempotent retries, invalid amounts, and a check that phone and account numbers are not stored in
 plain text. Unit tests cover AES-GCM round trips, unique IVs and tamper detection.
-GitHub Actions runs the backend tests and the Angular production build on every push.
+Frontend tests cover payments whose outcome is unknown: retry, dismiss, expired login and page reload.
+GitHub Actions runs the backend and frontend tests and the Angular production build on every push.
 
 ## API
 

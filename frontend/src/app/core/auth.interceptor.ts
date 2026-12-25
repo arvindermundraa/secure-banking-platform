@@ -12,7 +12,8 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
   const authed = token ? req.clone({ setHeaders: { Authorization: `Bearer ${token}` } }) : req;
   return next(authed).pipe(
     catchError((err: HttpErrorResponse) => {
-      if (err.status === 401 && token) {
+      // A wrong password is also a 401, and the login page shows that one itself.
+      if (err.status === 401 && !req.url.includes('/auth/')) {
         auth.logout();
         router.navigate(['/login']);
       }
